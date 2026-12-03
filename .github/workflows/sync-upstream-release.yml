@@ -1,0 +1,90 @@
+name: Sync upstream release
+
+# Fork maintenance: rebuild the `marketplace` branch as
+#   <latest make-all/tuya-local release> + fork patches
+# and publish it as release <upstream>.<n> for the HA Marketplace.
+# Patches already merged upstream are dropped automatically; a real
+# conflict fails the job (GitHub e-mails the failure).
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Re-release even if upstream has no new release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency: sync-upstream
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      FORCE: ${{ inputs.force || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: marketplace
+          fetch-depth: 0
+
+      - name: Rebase fork patches onto latest upstream release
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          upstream=$(gh api repos/make-all/tuya-local/releases/latest --jq .tag_name)
+          base=$(cat .fork-base)
+          echo "upstream=$upstream fork-base=$base"
+          if [ "$upstream" = "$base" ] && [ "$FORCE" != "true" ]; then
+            echo "Already based on $upstream"; exit 0
+          fi
+
+          git remote add upstream https://github.com/make-all/tuya-local.git
+          git fetch --no-tags upstream \
+            "+refs/tags/$base:refs/tags/$base" \
+            "+refs/tags/$upstream:refs/tags/$upstream"
+
+          patches=$(git log --reverse --no-merges --format='%H %s' "$base..HEAD" \
+            | grep -v ' fork-release: ' | cut -d' ' -f1)
+
+          git checkout -q -B work "$upstream"
+          kept=""
+          for c in $patches; do
+            subject=$(git log -1 --format=%s "$c")
+            if git cherry-pick "$c"; then
+              kept="$kept- $subject"$'\n'
+            elif [ -z "$(git diff --name-only --diff-filter=U)" ] && git diff --cached --quiet; then
+              echo "Dropping (already upstream): $subject"
+              git cherry-pick --skip
+            else
+              echo "::error::Fork patch '$subject' conflicts with upstream $upstream"
+              exit 1
+            fi
+          done
+
+          n=1
+          if [ "$upstream" = "$base" ]; then
+            last=$(gh release list --limit 100 --json tagName --jq '.[].tagName' \
+              | grep -E "^${upstream//./\\.}\.[0-9]+$" | sort -t. -k4 -n | tail -1 || true)
+            [ -n "$last" ] && n=$(( ${last##*.} + 1 ))
+          fi
+          ver="$upstream.$n"
+
+          echo "$upstream" > .fork-base
+          sed -i -E "s/(\"version\": *\")[^\"]+\"/\1$ver\"/" custom_components/tuya_local/manifest.json
+          grep -q "\"version\": \"$ver\"" custom_components/tuya_local/manifest.json
+          git add -A
+          git commit -q -m "fork-release: $ver"
+          git push --force origin work:marketplace
+          git tag "$ver"
+          git push origin "refs/tags/$ver"
+          gh release create "$ver" --title "$ver" --notes "make-all/tuya-local $upstream plus fork patches:
+          $kept"
