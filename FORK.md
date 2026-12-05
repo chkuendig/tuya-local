@@ -10,6 +10,7 @@ PRs are currently restricted to collaborators). Releases are named
 Fork patches:
 
 - `lnlspa_smartplug.yaml`: unbranded LN-LSP-A Wi-Fi plug (`as714t8jjohuixk8`, protocol 3.5)
+- Device info reports `serial_number` (Tuya device id) and `model_id` (product id of the selected product)
 
 When upstream has merged every device config here, switch back to the
 upstream repository in the Marketplace.
