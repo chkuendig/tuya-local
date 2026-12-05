@@ -25,10 +25,11 @@ from .const import (
     CONF_MODEL,
     CONF_POLL_ONLY,
     CONF_PROTOCOL_VERSION,
+    CONF_TYPE,
     DOMAIN,
 )
 from .helpers.config import get_device_id
-from .helpers.device_config import possible_matches
+from .helpers.device_config import get_config, possible_matches
 from .helpers.log import log_json
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ class TuyaLocalDevice(object):
         poll_only=False,
         manufacturer=None,
         model=None,
+        model_id=None,
     ):
         """
         Represents a Tuya-based device.
@@ -75,10 +77,12 @@ class TuyaLocalDevice(object):
             poll_only (bool): True if the device should be polled only.
             manufacturer (str | None): The device manufacturer, if known.
             model (str | None): The device model, if known.
+            model_id (str | None): The Tuya product id, if known.
         """
         self._name = name
         self._manufacturer = manufacturer
         self._model = model
+        self._model_id = model_id
         self._children = []
         self._force_dps = []
         self._product_ids = []
@@ -188,6 +192,9 @@ class TuyaLocalDevice(object):
         }
         if self._model:
             info["model"] = self._model
+        if self._model_id:
+            info["model_id"] = self._model_id
+        info["serial_number"] = self.dev_cid or self.dev_id
         return info
 
     @property
@@ -840,6 +847,21 @@ class TuyaLocalDevice(object):
         return keys[values.index(value)] if value in values else fallback
 
 
+def _configured_product_id(config: dict):
+    """Return the product id of the selected product, if unambiguous."""
+    conf_type = config.get(CONF_TYPE)
+    model = config.get(CONF_MODEL)
+    if not conf_type or not model:
+        return None
+    try:
+        device_config = get_config(conf_type)
+    except Exception:  # noqa: BLE001 - device info is best effort
+        return None
+    if device_config is None:
+        return None
+    return device_config.product_id_for(config.get(CONF_MANUFACTURER), model)
+
+
 def setup_device(hass: HomeAssistant, config: dict):
     """Setup a tuya device based on passed in config."""
 
@@ -856,6 +878,7 @@ def setup_device(hass: HomeAssistant, config: dict):
         config[CONF_POLL_ONLY],
         manufacturer=config.get(CONF_MANUFACTURER),
         model=config.get(CONF_MODEL),
+        model_id=_configured_product_id(config),
     )
     hass.data[DOMAIN][get_device_id(config)] = {
         "device": device,

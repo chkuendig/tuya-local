@@ -6,7 +6,11 @@ import pytest
 
 # from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from custom_components.tuya_local.const import CONF_DEVICE_ID, DOMAIN
-from custom_components.tuya_local.device import TuyaLocalDevice, async_delete_device
+from custom_components.tuya_local.device import (
+    TuyaLocalDevice,
+    _configured_product_id,
+    async_delete_device,
+)
 
 from .const import EUROM_600_HEATER_PAYLOAD
 
@@ -82,7 +86,40 @@ def test_device_info(subject, mock_api):
         "identifiers": {("tuya_local", mock_api().id)},
         "name": "Some name",
         "manufacturer": "Tuya",
+        "serial_number": "some_dev_id",
     }
+
+
+def test_device_info_with_model_id(patched_hass, mock_api):
+    """Model and product id are reported when known."""
+    subject = TuyaLocalDevice(
+        "Some name",
+        "some_dev_id",
+        "some.ip.address",
+        "some_local_key",
+        "auto",
+        None,
+        patched_hass,
+        model="LN-LSP-A",
+        model_id="as714t8jjohuixk8",
+    )
+    info = subject.device_info
+    assert info["model"] == "LN-LSP-A"
+    assert info["model_id"] == "as714t8jjohuixk8"
+    assert info["serial_number"] == "some_dev_id"
+
+
+def test_configured_product_id():
+    """The product id is looked up from the selected config and model."""
+    assert (
+        _configured_product_id({"type": "lnlspa_smartplug", "model": "LN-LSP-A"})
+        == "as714t8jjohuixk8"
+    )
+    assert _configured_product_id({"type": "lnlspa_smartplug"}) is None
+    assert (
+        _configured_product_id({"type": "lnlspa_smartplug", "model": "Other"}) is None
+    )
+    assert _configured_product_id({"type": "no_such_config", "model": "X"}) is None
 
 
 @pytest.mark.asyncio

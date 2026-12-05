@@ -235,6 +235,20 @@ class TuyaDeviceConfig:
 
         return product_match or round((total - len(keys)) * 100 / total)
 
+    def product_id_for(self, manufacturer, model):
+        """Return the product id listed for manufacturer and model.
+
+        Returns None unless exactly one product id matches.
+        """
+        ids = {
+            p["id"]
+            for p in self._config.get("products", [])
+            if p.get("id")
+            and p.get("model") == model
+            and (p.get("manufacturer") or None) == (manufacturer or None)
+        }
+        return ids.pop() if len(ids) == 1 else None
+
     def product_display_entries(self, product_ids=None):
         """Return distinct (manufacturer, model) pairs for display in the config flow.
 
